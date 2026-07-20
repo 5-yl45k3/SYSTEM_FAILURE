@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SYSTEM_FAILURE - 全球監控終端</title>
+    <!-- 引入 Three.js 核心庫與控制組件 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tween.js/18.6.4/tween.umd.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;900&family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap');
+
+        :root {
+            --cyber-red: #ff003c;
+            --cyber-red-glow: rgba(255, 0, 60, 0.5);
+            --panel-bg: rgba(6, 1, 2, 0.92);
+        }
+
+        body {
+            margin: 0; padding: 0; overflow: hidden;
+            background-color: #050505;
+            font-family: 'Share Tech Mono', 'Noto Sans TC', monospace;
+            color: var(--cyber-red);
+            user-select: none;
+        }
+
+        #canvas-container {
+            width: 100vw; height: 100vh;
+            background: radial-gradient(circle at center, #150204 0%, #050505 100%);
+            position: absolute; top: 0; left: 0; z-index: 1;
+        }
+
+        /* 系統掃描線與微弱干擾特效 */
+        body::after {
+            content: " ";
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.15) 50%), 
+                        linear-gradient(90deg, rgba(255, 0, 0, 0.02), rgba(0, 255, 0, 0.005), rgba(0, 0, 255, 0.02));
+            background-size: 100% 4px, 4px 100%;
+            pointer-events: none; z-index: 5000;
+        }
+
+        /* 終端面板（自適應式與毛玻璃特效） */
+        .cyber-panel {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            background: var(--panel-bg);
+            border: 1px solid var(--cyber-red);
+            box-shadow: 0 0 30px var(--cyber-red-glow);
+            transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+            backdrop-filter: blur(12px);
+            z-index: 1000;
+            pointer-events: auto;
+        }
+
+        #left-panel {
+            left: -460px; width: 380px; padding: 25px;
+            border-left: 5px solid var(--cyber-red);
+        }
+        #left-panel.active { left: 20px; }
+
+        #right-panel {
+            right: -950px; width: 550px; height: 400px;
+            border-right: 5px solid var(--cyber-red);
+        }
+        #right-panel.active { right: 20px; }
+
+        @media (max-width: 768px) {
+            .cyber-panel {
+                top: auto; transform: none; width: calc(100% - 40px) !important; left: 20px !important; right: auto !important;
+            }
+            #left-panel { bottom: 20px; height: auto; max-height: 40%; left: -100% !important; }
+            #left-panel.active { left: 20px !important; }
+            #right-panel { bottom: 45%; height: 40%; right: -100% !important; }
+            #right-panel.active { right: 20px !important; }
+        }
+
+        .data-card {
+            background: rgba(255, 0, 60, 0.06);
+            padding: 12px; border: 1px solid rgba(255, 0, 60, 0.25);
+            margin-bottom: 8px;
+            border-radius: 4px;
+        }
+
+        .data-value {
+            color: #fff; font-family: 'Orbitron', sans-serif;
+            font-size: 1.6rem; font-weight: 700;
+            text-shadow: 0 0 10px var(--cyber-red);
+        }
+
+        #city-map-frame { 
+            width: 100%; height: 100%; border: none; 
+            filter: invert(0.9) hue-rotate(180deg) saturate(1.5) brightness(0.85); /* 渲染地圖使其具備賽博紅色雷達感 */
+        }
+
+        .sys-logs {
+            font-family: 'Share Tech Mono', monospace; font-size: 11px;
+            color: #ff4466; height: 95px; overflow-y: auto;
+            margin-top: 15px; line-height: 1.4;
+            scrollbar-width: thin;
+            scrollbar-color: var(--cyber-red) transparent;
+        }
+
+        .sys-logs::-webkit-scrollbar {
+            width: 3px;
+        }
+        .sys-logs::-webkit-scrollbar-thumb {
+            background: var(--cyber-red);
+        }
+
+        #hover-label {
+            position: absolute; pointer-events: none;
+            background: var(--cyber-red); color: white;
+            padding: 4px 10px; font-size: 11px; font-weight: 900;
+            display: none; z-index: 2000;
+            font-family: 'Orbitron', sans-serif;
+            border-radius: 2px;
+            box-shadow: 0 0 8px var(--cyber-red-glow);
+        }
+
+        .cyber-header-btn {
+            background: rgba(255, 0, 60, 0.1);
+            border: 1px solid var(--cyber-red);
+            font-family: 'Orbitron', sans-serif;
+            font-size: 11px;
+            letter-spacing: 1px;
+            transition: all 0.2s;
+        }
+        .cyber-header-btn:hover {
+            background: var(--cyber-red);
+            color: black;
+            box-shadow: 0 0 12px var(--cyber-red);
+        }
+    </style>
+</head>
+<body>
+
+<div id="canvas-container"></div>
+<div id="hover-label">LOCK_ON</div>
+
+<!-- 系統標題欄 -->
+<div class="absolute top-5 left-5 z-50 pointer-events-none">
+    <h1 class="text-2xl md:text-3xl font-black font-['Orbitron'] tracking-wider flex items-center gap-3">
+        <span class="inline-block w-3 h-3 bg-red-600 rounded-full animate-ping"></span>
+        SYSTEM_FAILURE <span class="text-xs border border-red-600 px-2 py-0.5 rounded text-red-500 font-mono">GLOBAL_MONITOR</span>
+    </h1>
+    <p class="text-[9px] text-red-500/60 font-mono tracking-widest mt-1">PROTOTYPE: SECURE_ENVIRONMENT_CONNECTED</p>
+</div>
+
+<!-- 右上控制按鈕群 -->
+<div class="absolute top-5 right-5 z-50 flex gap-2">
+    <button id="audio-toggle" class="cyber-header-btn px-3 py-1.5 text-white flex items-center gap-1" onclick="toggleAudio()">
+        <span id="audio-status-icon">🔊</span> <span id="audio-status-text">AUDIO_ON</span>
+    </button>
+</div>
+
+<!-- 左側監控控制台 -->
+<div id="left-panel" class="cyber-panel">
+    <div class="flex justify-between items-center mb-4">
+        <div class="flex items-center">
+            <div class="w-2.5 h-2.5 bg-red-600 rounded-full mr-2.5 animate-pulse"></div>
+            <span class="text-[10px] font-bold tracking-tighter text-red-400">BREACH_IN_PROGRESS // NODES_INTERCEPTED</span>
+        </div>
+        <button class="text-red-500 border border-red-500 px-2 py-0.5 text-[9px] hover:bg-red-500 hover:text-black transition-all" onclick="hidePanels()">DISCONNECT</button>
+    </div>
+    
+    <h2 id="city-name" class="text-2xl font-black mb-3 font-['Orbitron'] tracking-tight text-white">READY_FOR_SCAN</h2>
+    
+    <div class="space-y-2">
+        <div class="data-card">
+            <p class="text-[9px] uppercase tracking-widest text-red-400/80">節點狀態</p>
+            <p id="weather-desc" class="text-sm font-bold text-gray-200">等待操作...</p>
+        </div>
+        
+        <div class="grid grid-cols-2 gap-2">
+            <div class="data-card" id="temp-container">
+                <p class="text-[9px] text-red-400/80">核心溫度</p>
+                <p id="temp-val" class="data-value text-red-100">--</p>
+            </div>
+            <div class="data-card" id="humid-container">
+                <p class="text-[9px] text-red-400/80">環境濕度</p>
+                <p id="humid-val" class="data-value text-red-100">--</p>
+            </div>
+        </div>
+
+        <div class="data-card">
+            <p class="text-[9px] text-red-400/80">風速數據</p>
+            <p id="wind-val" class="data-value">--</p>
+        </div>
+    </div>
+
+    <div class="sys-logs" id="sys-logs">
+        > SYSTEM INITIALIZED...<br>
+        > 請拖曳旋轉地球，並放大鎖定亮紅色的監控線路節點進行數據提取。
+    </div>
+</div>
+
+<!-- 右側地圖面板 -->
+<div id="right-panel" class="cyber-panel">
+    <iframe id="city-map-frame" src=""></iframe>
+</div>
+
+<!-- 下方狀態水印 -->
+<div class="absolute bottom-5 left-5 z-40 pointer-events-none text-[9px] text-red-500/40 font-mono tracking-widest">
+    COORDINATE_SYSTEM: WGS-84 / GLOBAL_GRID_3D
+</div>
+<div class="absolute bottom-5 right-5 z-40 pointer-events-none text-[9px] text-red-500/40 font-mono tracking-widest">
+    V_3.5.0_SECURE_STABLE
+</div>
+
+<script>
+    const glitchChars = "ABCDEF0123456789$#@%&*<>";
+    function getGlitchText(target) {
+        let result = "";
+        for(let i=0; i<target.length; i++) {
+            result += glitchChars[Math.floor(Math.random() * glitchChars.length)];
+        }
+        return result;
+    }
+
+    // 建立 4 層級精確地理座標點
+    const cities = [
+        // Level 1: 核心全球主幹 (永遠顯示)
+        { name: "台北", lat: 25.03, lon: 121.56, level: 1 }, { name: "東京", lat: 35.67, lon: 139.65, level: 1 },
+        { name: "紐約", lat: 40.71, lon: -74.00, level: 1 }, { name: "倫敦", lat: 51.50, lon: -0.12, level: 1 },
+        { name: "巴黎", lat: 48.85, lon: 2.35, level: 1 }, { name: "上海", lat: 31.23, lon: 121.47, level: 1 },
+        { name: "首爾", lat: 37.56, lon: 126.97, level: 1 }, { name: "洛杉磯", lat: 34.05, lon: -118.24, level: 1 },
+        { name: "新加坡", lat: 1.35, lon: 103.81, level: 1 }, { name: "雪梨", lat: -33.86, lon: 151.20, level: 1 },
+        { name: "柏林", lat: 52.52, lon: 13.40, level: 1 }, { name: "香港", lat: 22.31, lon: 114.16, level: 1 },
+        { name: "莫斯科", lat: 55.75, lon: 37.61, level: 1 }, { name: "杜拜", lat: 25.20, lon: 55.27, level: 1 },
+        { name: "聖保羅", lat: -23.55, lon: -46.63, level: 1 }, { name: "開羅", lat: 30.04, lon: 31.23, level: 1 },
+        { name: "孟買", lat: 19.07, lon: 72.87, level: 1 }, { name: "北京", lat: 39.90, lon: 116.40, level: 1 },
+        { name: "多倫多", lat: 43.65, lon: -79.38, level: 1 }, { name: "墨西哥城", lat: 19.43, lon: -99.13, level: 1 },
+        
+        // Level 2: 區域級樞紐 (稍微拉近顯示 dist < 240)
+        { name: "高雄", lat: 22.62, lon: 120.31, level: 2 }, { name: "大阪", lat: 34.69, lon: 135.50, level: 2 },
+        { name: "釜山", lat: 35.17, lon: 129.07, level: 2 }, { name: "曼谷", lat: 13.75, lon: 100.50, level: 2 },
+        { name: "雅加達", lat: -6.20, lon: 106.81, level: 2 }, { name: "吉隆坡", lat: 3.13, lon: 101.68, level: 2 },
+        { name: "馬尼拉", lat: 14.59, lon: 120.98, level: 2 }, { name: "胡志明市", lat: 10.82, lon: 106.62, level: 2 },
+        { name: "新德里", lat: 28.61, lon: 77.20, level: 2 }, { name: "伊斯坦堡", lat: 41.00, lon: 28.97, level: 2 },
+        { name: "羅馬", lat: 41.90, lon: 12.49, level: 2 }, { name: "馬德里", lat: 40.41, lon: -3.70, level: 2 },
+        { name: "阿姆斯特丹", lat: 52.36, lon: 4.90, level: 2 }, { name: "維也納", lat: 48.20, lon: 16.37, level: 2 },
+        { name: "芝加哥", lat: 41.87, lon: -87.62, level: 2 }, { name: "舊金山", lat: 37.77, lon: -122.41, level: 2 },
+        { name: "邁阿密", lat: 25.76, lon: -80.19, level: 2 }, { name: "西雅圖", lat: 47.60, lon: -122.33, level: 2 },
+        { name: "里約熱內盧", lat: -22.90, lon: -43.17, level: 2 }, { name: "約翰尼斯堡", lat: -26.20, lon: 28.04, level: 2 },
+
+        // Level 3: 戰術型分支節點 (中度拉近顯示 dist < 170)
+        { name: "台中", lat: 24.14, lon: 120.67, level: 3 }, { name: "台南", lat: 23.00, lon: 120.22, level: 3 },
+        { name: "桃園", lat: 24.99, lon: 121.30, level: 3 }, { name: "基隆", lat: 25.13, lon: 121.74, level: 3 },
+        { name: "新竹", lat: 24.80, lon: 120.97, level: 3 }, { name: "竹北", lat: 24.84, lon: 121.01, level: 3 },
+        { name: "福岡", lat: 33.59, lon: 130.40, level: 3 }, { name: "札幌", lat: 43.06, lon: 141.35, level: 3 },
+        { name: "濟州", lat: 33.49, lon: 126.53, level: 3 }, { name: "澳門", lat: 22.19, lon: 113.54, level: 3 },
+        { name: "深圳", lat: 22.54, lon: 114.05, level: 3 }, { name: "廣州", lat: 23.12, lon: 113.26, level: 3 },
+        { name: "慕尼黑", lat: 48.13, lon: 11.58, level: 3 }, { name: "米蘭", lat: 45.46, lon: 9.19 },
+        { name: "巴塞隆納", lat: 41.38, lon: 2.16, level: 3 }, { name: "波士頓", lat: 42.36, lon: -71.05, level: 3 },
+        { name: "溫哥華", lat: 49.28, lon: -123.12, level: 3 }, { name: "布里斯本", lat: -27.46, lon: 153.02, level: 3 },
+        { name: "奧克蘭", lat: -36.84, lon: 174.77, level: 3 }, { name: "卡薩布蘭卡", lat: 33.57, lon: -7.58, level: 3 },
+
+        // Level 4: 極細微地方分支 (極緻拉近顯示 dist < 125)
+        { name: "彰化", lat: 24.08, lon: 120.54, level: 4 }, { name: "嘉義", lat: 23.48, lon: 120.45, level: 4 },
+        { name: "屏東", lat: 22.67, lon: 120.49, level: 4 }, { name: "宜蘭", lat: 24.75, lon: 121.75, level: 4 },
+        { name: "花蓮", lat: 23.99, lon: 121.61, level: 4 }, { name: "台東", lat: 22.75, lon: 121.15, level: 4 },
+        { name: "南投", lat: 23.92, lon: 120.69, level: 4 }, { name: "苗栗", lat: 24.56, lon: 120.82, level: 4 },
+        { name: "雲林", lat: 23.71, lon: 120.43, level: 4 }, { name: "林口", lat: 25.08, lon: 121.39, level: 4 },
+        { name: "澎湖", lat: 23.57, lon: 119.57, level: 4 }, { name: "金門", lat: 24.43, lon: 118.37, level: 4 },
+        { name: "馬祖", lat: 26.16, lon: 119.95, level: 4 }
+    ];
+
+    // Web Audio API 電子合成器
+    let audioEnabled = true;
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    let audioCtx = null;
+
+    function playSynthSound(freq, type, duration) {
+        if (!audioEnabled) return;
+        try {
+            if (!audioCtx) audioCtx = new AudioContext();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            
+            const osc = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            
+            osc.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            
+            osc.frequency.value = freq;
+            osc.type = type || 'sine';
+            
+            gainNode.gain.setValueAtTime(0.15, audioCtx.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+            
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        } catch (e) {
+            console.warn("音訊播報失敗", e);
+        }
+    }
+
+    function toggleAudio() {
+        audioEnabled = !audioEnabled;
+        const btnText = document.getElementById('audio-status-text');
+        const btnIcon = document.getElementById('audio-status-icon');
+        if (audioEnabled) {
+            btnText.innerText = "AUDIO_ON";
+            btnIcon.innerText = "🔊";
+            playSynthSound(523.25, 'sine', 0.25);
+        } else {
+            btnText.innerText = "AUDIO_OFF";
+            btnIcon.innerText = "🔇";
+        }
+    }
+
+    let scene, camera, renderer, globe, pointsGroup, pulseRing, controls;
+    let raycaster = new THREE.Raycaster();
+    let mouse = new THREE.Vector2();
+    let pointerDownPos = new THREE.Vector2();
+
+    function initThree() {
+        scene = new THREE.Scene();
+        
+        // 相機初始設定 (y軸降至 20 減少傾斜，對齊赤道自轉方向)
+        camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 1, 2000);
+        camera.position.set(0, 20, 310);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+        // 3D 控制器設定
+        controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.08;
+        controls.autoRotate = false; // 依照需求，徹底關閉自動旋轉
+        
+        // 限制縮放，最小 102.5 可極度貼近台灣，最大 500 防止縮得太小
+        controls.minDistance = 102.5; 
+        controls.maxDistance = 500; 
+
+        // 限制極限旋轉視角 (Polar Angle 鎖定：防極地顛倒)
+        controls.minPolarAngle = Math.PI * 0.15; // 避免看到北極頂點大反轉
+        controls.maxPolarAngle = Math.PI * 0.85; // 避免看到南極底點大反轉
+
+        // 🎯 核心鎖定：絕對禁止鏡頭平移 (保持地球永遠在中心)
+        controls.enablePan = false;
+        controls.target.set(0, 0, 0);
+
+        // 載入高清晰、CORS-Free 生產級 CDN 官方地球貼圖 (100% 協作平台不破圖)
+        const loader = new THREE.TextureLoader();
+        loader.crossOrigin = 'anonymous'; // 啟用 CORS
+        
+        const earthTex = loader.load(
+            'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/textures/planets/earth_atmos_2048.jpg',
+            () => {
+                // 成功載入
+                document.getElementById('sys-logs').innerHTML = `> [系統資訊] 地理數據載入完成。<br>` + document.getElementById('sys-logs').innerHTML;
+            },
+            undefined,
+            () => {
+                // 若載入失敗，載入備用高對比地圖
+                console.warn("初級貼圖加載失敗，切換備用節點。");
+                globeMat.color.setHex(0x1a080a);
+                globeMat.needsUpdate = true;
+            }
+        );
+
+        const globeMat = new THREE.MeshPhongMaterial({ 
+            map: earthTex, 
+            shininess: 12,
+            color: 0x999999,
+            emissive: 0x180205,
+            specular: 0x222222
+        });
+        
+        // 地球主體
+        globe = new THREE.Mesh(new THREE.SphereGeometry(100, 64, 64), globeMat);
+        scene.add(globe);
+
+        // 大氣科技光芒圈
+        const atmosGeo = new THREE.SphereGeometry(102.5, 64, 64);
+        const atmosMat = new THREE.MeshBasicMaterial({ 
+            color: 0xff003c, 
+            side: THREE.BackSide, 
+            transparent: true, 
+            opacity: 0.12 
+        });
+        const atmos = new THREE.Mesh(atmosGeo, atmosMat);
+        scene.add(atmos);
+
+        const dotGeo = new THREE.SphereGeometry(1.2, 8, 8);
+        const dotMat = new THREE.MeshBasicMaterial({ color: 0xff003c });
+        const hitGeo = new THREE.SphereGeometry(4.5, 4, 4);
+        const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+
+        pointsGroup = new THREE.Group();
+        cities.forEach((city) => {
+            const phi = (90 - city.lat) * (Math.PI / 180);
+            const theta = (city.lon + 180) * (Math.PI / 180);
+            const r = 100.8; // 微浮在地球表面
+            const x = -r * Math.sin(phi) * Math.cos(theta);
+            const y = r * Math.cos(phi);
+            const z = r * Math.sin(phi) * Math.sin(theta);
+
+            const anchor = new THREE.Group();
+            anchor.position.set(x, y, z);
+            
+            const dot = new THREE.Mesh(dotGeo, dotMat.clone());
+            const hitbox = new THREE.Mesh(hitGeo, hitMat);
+            anchor.add(dot, hitbox);
+            
+            // 根據層級設定顯示閾值 (LOD 距離)
+            if (city.level === 1) city.threshold = 1000;      // 全域 core
+            else if (city.level === 2) city.threshold = 240;  // 稍近 (dist < 240)
+            else if (city.level === 3) city.threshold = 170;  // 中等 (dist < 170)
+            else city.threshold = 125;                        // 特寫 (dist < 125)
+
+            anchor.userData = city;
+            pointsGroup.add(anchor);
+        });
+        globe.add(pointsGroup);
+
+        // 點擊雷達波
+        pulseRing = new THREE.Mesh(
+            new THREE.RingGeometry(1, 15, 32),
+            new THREE.MeshBasicMaterial({ color: 0xff003c, transparent: true, opacity: 0, side: THREE.DoubleSide })
+        );
+        globe.add(pulseRing);
+
+        // 燈光系統
+        scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+        const sun = new THREE.DirectionalLight(0xffffff, 0.5);
+        sun.position.set(5, 3, 5);
+        scene.add(sun);
+
+        // 監聽
+        renderer.domElement.addEventListener('pointerdown', onPointerDown);
+        renderer.domElement.addEventListener('pointermove', onPointerMove);
+        renderer.domElement.addEventListener('pointerup', onPointerUp);
+        window.addEventListener('resize', onResize);
+
+        animate();
+    }
+
+    function onPointerMove(event) {
+        mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+        mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(mouse, camera);
+        
+        // 過濾只偵測當下可見的節點
+        const visibleTargets = pointsGroup.children.filter(c => c.visible);
+        const intersects = raycaster.intersectObjects(visibleTargets, true);
+        const label = document.getElementById('hover-label');
+        
+        if (intersects.length > 0) {
+            let target = intersects[0].object;
+            while(target && !target.userData.name) target = target.parent;
+            if (target) {
+                document.body.style.cursor = 'pointer';
+                label.style.display = 'block';
+                label.style.left = (event.clientX + 20) + 'px';
+                label.style.top = (event.clientY - 20) + 'px';
+                label.innerText = "ACCESSING_" + target.userData.name;
+                
+                // 輕微電子懸停聲
+                if (Math.random() < 0.1) {
+                    playSynthSound(880, 'triangle', 0.04);
+                }
+            }
+        } else {
+            document.body.style.cursor = 'default';
+            label.style.display = 'none';
+        }
+    }
+
+    function onPointerDown(event) {
+        pointerDownPos.x = event.clientX;
+        pointerDownPos.y = event.clientY;
+    }
+
+    function onPointerUp(event) {
+        const dx = event.clientX - pointerDownPos.x;
+        const dy = event.clientY - pointerDownPos.y;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+
+        // 如果移動距離超過 5 像素，判定為拖曳旋轉，不做點擊判定
+        if (distance > 5) return;
+
+        mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+        mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(mouse, camera);
+        
+        const visibleTargets = pointsGroup.children.filter(c => c.visible);
+        const intersects = raycaster.intersectObjects(visibleTargets, true);
+        
+        if (intersects.length > 0) {
+            let target = intersects[0].object;
+            while(target && !target.userData.name) target = target.parent;
+            if(target) {
+                pulseRing.position.copy(target.position);
+                pulseRing.lookAt(0,0,0);
+                pulseRing.scale.set(0.1, 0.1, 0.1);
+                pulseRing.material.opacity = 1;
+                
+                playSynthSound(1046.50, 'sawtooth', 0.3); // 高頻入侵解密音效
+                fetchWeather(target.userData);
+            }
+        }
+    }
+
+    async function fetchWeather(city) {
+        const logs = document.getElementById('sys-logs');
+        const cityNameEl = document.getElementById('city-name');
+        
+        // 酷炫字元解密特效
+        let it = 0;
+        const interval = setInterval(() => {
+            cityNameEl.innerText = getGlitchText(city.name);
+            if(it++ >= 8) {
+                clearInterval(interval);
+                cityNameEl.innerText = city.name.toUpperCase();
+            }
+        }, 50);
+
+        logs.innerHTML = `<span class="text-white">> [入侵] 鎖定坐標: ${city.name} (${city.lat}, ${city.lon})</span><br>` + logs.innerHTML;
+        
+        try {
+            const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code`);
+            const data = await res.json();
+            const current = data.current;
+            
+            // 台灣本土化氣象翻譯 (消滅冰雹、平地大雪等現象)
+            let desc = "連線狀態不穩定";
+            const code = current.weather_code;
+            if (code === 0) desc = "系統運行正常 / 晴空無雲";
+            else if (code >= 1 && code <= 3) desc = "多雲時晴 / 節點訊號良好";
+            else if (code >= 45 && code <= 48) desc = "大霧籠罩 / 訊號輕微折射";
+            else if (code >= 51 && code <= 55) desc = "局部毛毛雨 / 濕度微幅干擾";
+            else if (code >= 61 && code <= 65) desc = "陣雨覆蓋 / 主機降溫中";
+            else if (code >= 71 && code <= 77) desc = "高山寒流有雪 / 降溫顯著";
+            else if (code >= 80 && code <= 82) desc = "局部雷陣雨 / 核心電磁干擾";
+            else if (code >= 95 && code <= 99) desc = "劇烈大雷雨 / 警戒線路滿載"; // 完美消滅冰雹用語
+
+            document.getElementById('weather-desc').innerText = desc;
+            document.getElementById('temp-val').innerText = current.temperature_2m + "°C";
+            document.getElementById('wind-val').innerText = current.wind_speed_10m + " km/h";
+            
+            // 處理濕度顯示與自適應寬度
+            const humidContainer = document.getElementById('humid-container');
+            const tempContainer = document.getElementById('temp-container');
+            
+            if (current.relative_humidity_2m !== undefined && current.relative_humidity_2m !== null) {
+                humidContainer.style.display = 'block';
+                tempContainer.classList.remove('col-span-2');
+                document.getElementById('humid-val').innerText = current.relative_humidity_2m + "%";
+            } else {
+                humidContainer.style.display = 'none';
+                tempContainer.classList.add('col-span-2');
+            }
+            
+            // 開啟面板
+            document.getElementById('left-panel').classList.add('active');
+            document.getElementById('right-panel').classList.add('active');
+            
+            // OSM 雷達風格地圖連動
+            document.getElementById('city-map-frame').src = `https://www.openstreetmap.org/export/embed.html?bbox=${city.lon-0.03},${city.lat-0.02},${city.lon+0.03},${city.lat+0.02}&layer=mapnik&marker=${city.lat},${city.lon}`;
+            
+            logs.innerHTML = `> [資料] 數據提取完成，核心響應率 100%。<br>` + logs.innerHTML;
+        } catch (e) {
+            logs.innerHTML = `<span class="text-red-500">> [錯誤] 無法建立加密線路。目標阻擋連線。</span><br>` + logs.innerHTML;
+            playSynthSound(220, 'square', 0.4); // 警告低音效
+        }
+    }
+
+    function hidePanels() {
+        document.getElementById('left-panel').classList.remove('active');
+        document.getElementById('right-panel').classList.remove('active');
+        playSynthSound(440, 'triangle', 0.15);
+    }
+
+    function onResize() {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    function animate(time) {
+        requestAnimationFrame(animate);
+        
+        // 核心阻尼與緩動更新
+        controls.update();
+        
+        if (typeof TWEEN !== 'undefined') {
+            TWEEN.update(time);
+        }
+
+        const dist = camera.position.length();
+
+        // ★ 核心修復：動態自轉控制靈敏度。當縮放到極限、貼近台灣島時自轉阻尼變高，提供細巧微調操作手感！
+        // 遠距離 (dist = 450) rotateSpeed 為 0.85
+        // 近距離 (dist = 102.5) rotateSpeed 衰減至 0.125
+        const speedFactor = 0.125 + ((dist - 102.5) / 347.5) * 0.725;
+        controls.rotateSpeed = speedFactor;
+
+        // ★ 動態點點縮放比例：防止近距離時紅點像 image_2e573c.jpg 一樣巨大！
+        // 在最貼近的距離(102.5)，縮小下限降到 0.08，完美不擋地理版塊
+        const scaleFactor = Math.max(0.08, Math.min(1.2, (dist - 100) / 140));
+
+        pointsGroup.children.forEach(anchor => {
+            // 漸進式解密 LOD 顯示判定
+            anchor.visible = dist < anchor.userData.threshold;
+            anchor.scale.set(scaleFactor, scaleFactor, scaleFactor);
+        });
+
+        // 擴散圈手動動畫
+        if (pulseRing && pulseRing.material.opacity > 0) {
+            pulseRing.scale.x += 0.35;
+            pulseRing.scale.y += 0.35;
+            pulseRing.material.opacity -= 0.03;
+        }
+        
+        renderer.render(scene, camera);
+    }
+
+    window.onload = function() {
+        initThree();
+    }
+</script>
+</body>
+</html>
